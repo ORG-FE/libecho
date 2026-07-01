@@ -32,8 +32,6 @@ Build
   target_link_libraries(myapp echo)
 
   make install PREFIX=/usr/local     (or cmake --install build)
-  make test                          (42 unit tests)
-  make bench                         (throughput benchmark)
   make dist                          (release tarball)
 
 Requirements

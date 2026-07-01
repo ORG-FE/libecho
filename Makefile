@@ -67,12 +67,8 @@ dist:
 	mkdir libecho-$(VERSION)
 	cp echo.h echo.c Makefile CMakeLists.txt README.md \
 	    libecho.pc.in libecho-$(VERSION)/
-	cp -r docs tests examples libecho-$(VERSION)/
+	cp -r docs libecho-$(VERSION)/
 	test -d .github && cp -r .github libecho-$(VERSION)/ || true
-	test -f bench.c && cp bench.c libecho-$(VERSION)/ || true
-	test -f plot_bench.py && cp plot_bench.py libecho-$(VERSION)/ || true
-	test -f bench.csv && cp bench.csv libecho-$(VERSION)/ || true
-	test -f bench*.png && cp bench*.png libecho-$(VERSION)/ 2>/dev/null || true
 	tar czf libecho-$(VERSION).tar.gz libecho-$(VERSION)
 	rm -rf libecho-$(VERSION)
 	@echo "libecho-$(VERSION).tar.gz ready"
@@ -81,16 +77,6 @@ release: dist
 	sha256sum libecho-$(VERSION).tar.gz > libecho-$(VERSION).tar.gz.sha256
 	@echo "release: libecho-$(VERSION).tar.gz + .sha256"
 
-bench: bench.c all
-	$(CC) $(CFLAGS) -o bench bench.c -L. -lecho
-	LD_LIBRARY_PATH=. ./bench
-
-test: all
-	$(CC) $(CFLAGS) -o test_runner tests/test_basic.c tests/test_advanced.c -L. -lecho -I.
-	LD_LIBRARY_PATH=. ./test_runner
-	rm -f test_runner
-
 clean:
-	rm -f $(OBJ) $(LIB_A) $(LIB_SO) libecho.pc bench bench_dbg test_runner
-	rm -f *.png *.csv bench.log
+	rm -f $(OBJ) $(LIB_A) $(LIB_SO) libecho.pc
 	rm -rf build

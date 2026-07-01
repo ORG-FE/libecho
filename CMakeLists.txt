@@ -5,10 +5,6 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-option(ECHO_BUILD_TESTS  "Build unit tests"  ON)
-option(ECHO_BUILD_EXAMPLES "Build examples"  ON)
-option(ECHO_BUILD_BENCH   "Build benchmark"   OFF)
-
 set(ECHO_SOURCES echo.c echo.h)
 
 add_library(echo STATIC ${ECHO_SOURCES})
@@ -34,17 +30,3 @@ install(TARGETS echo echo_shared
 install(FILES echo.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libecho.pc
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
-
-if(ECHO_BUILD_TESTS)
-    enable_testing()
-    add_subdirectory(tests)
-endif()
-
-if(ECHO_BUILD_EXAMPLES)
-    add_subdirectory(examples)
-endif()
-
-if(ECHO_BUILD_BENCH)
-    add_executable(bench ${CMAKE_CURRENT_SOURCE_DIR}/bench.c)
-    target_link_libraries(bench echo)
-endif()

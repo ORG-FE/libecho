@@ -1,0 +1,14 @@
+*.o
+*.a
+*.so
+*.so.*
+libecho.pc
+build/
+*.tar.gz
+*.sha256
+*.png
+*.csv
+*.log
+bench
+bench_dbg
+test_runner

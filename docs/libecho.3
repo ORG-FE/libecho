@@ -1,0 +1,331 @@
+.\" libecho(3) — kernel-bypass I/O engine on io_uring
+.\"
+.TH LIBECHO 3 "2026-07-01" "libecho 0.1.0"
+.SH NAME
+libecho \- kernel-bypass I/O engine on io_uring
+.SH SYNOPSIS
+.B #include <echo.h>
+.PP
+Compile with:
+.br
+.B cc -std=c99 myapp.c $(pkg-config --cflags --libs libecho)
+.SH DESCRIPTION
+.B libecho
+is a thin C99 library that wraps the Linux
+.BR io_uring (7)
+interface.  It directly memory-maps the submission queue,
+completion queue, and SQE array\*—no
+.BR liburing
+dependency.
+.PP
+The library provides three API levels:
+.TP
+\fBLevel 0\fR\*—raw SQE/CQ.
+.B le_get_sqe
++
+.B le_prep_*
++
+.B le_submit
++
+.B le_peek_cqe
+for full control.
+.TP
+\fBLevel 1\fR\*—sync wrappers.
+.BR le_read ,
+.BR le_write ,
+.BR le_send ,
+etc.\*—one op per call, blocks until completion.
+.TP
+\fBLevel 2\fR\*—async with callbacks.
+.B le_submit_read_async
++
+.B le_process
+for event-driven I/O.
+.SH RING INITIALIZATION
+.TP
+.BI "int le_ring_init(struct le_ring *" ring ", unsigned " entries ", unsigned " flags );
+Set up an io_uring instance.
+.I entries
+is rounded to the next power of two (max 32768).
+.I flags
+are
+.B IORING_SETUP_*
+constants (SQPOLL, DEFER_TASKRUN, etc.).
+Returns 0 on success, negative errno on failure.
+.TP
+.BI "int le_ring_init_async(struct le_ring *" ring ", unsigned " entries ", unsigned " flags ", unsigned " max_tasks );
+Like
+.BR le_ring_init ,
+but allocates a callback table of size
+.IR max_tasks .
+Required for the async API.
+.TP
+.BI "void le_ring_destroy(struct le_ring *" ring );
+Unmap rings and free resources.
+.SH SYNCHRONOUS I/O
+.TP
+.BI "ssize_t le_read(struct le_ring *" ring ", int " fd ", void *" buf ", size_t " count ", __u64 " off );
+Read
+.I count
+bytes from
+.I fd
+at offset
+.I off
+into
+.IR buf .
+Blocking.
+.TP
+.BI "ssize_t le_write(struct le_ring *" ring ", int " fd ", const void *" buf ", size_t " count ", __u64 " off );
+Write
+.I count
+bytes to
+.I fd
+at offset
+.IR off .
+.TP
+.BI "ssize_t le_send(struct le_ring *" ring ", int " fd ", const void *" buf ", size_t " len ", int " flags );
+Send
+.I len
+bytes on socket
+.IR fd .
+.TP
+.BI "ssize_t le_recv(struct le_ring *" ring ", int " fd ", void *" buf ", size_t " len ", int " flags );
+Receive up to
+.I len
+bytes from socket
+.IR fd .
+.TP
+.BI "int le_accept(struct le_ring *" ring ", int " fd ", struct sockaddr *" addr ", socklen_t *" addrlen ", int " flags );
+.PD 0
+.TP
+.BI "int le_connect(struct le_ring *" ring ", int " fd ", const struct sockaddr *" addr ", socklen_t " addrlen );
+.TP
+.BI "int le_close(struct le_ring *" ring ", int " fd );
+.TP
+.BI "int le_fsync(struct le_ring *" ring ", int " fd );
+.TP
+.BI "int le_nop(struct le_ring *" ring );
+.PD
+.SH RAW SQE / CQ API
+.TP
+.BI "struct io_uring_sqe *le_get_sqe(struct le_ring *" ring );
+Get the next free SQE slot.  The SQE is zero-filled on return.
+Returns
+.B NULL
+if the submission queue is full\*—the caller must submit pending SQEs
+before more space becomes available.
+.TP
+.BI "struct io_uring_sqe *le_get_sqes(struct le_ring *" ring ", unsigned " n );
+Get
+.I n
+consecutive SQE slots.  All are zero-filled.
+Returns
+.B NULL
+if insufficient space.
+.TP
+.BI "int le_submit(struct le_ring *" ring );
+Write
+.I sq_tail
+and call
+.BR io_uring_enter (2)
+with
+.BR to_submit
+SQEs, no waiting.
+.TP
+.BI "int le_submit_and_wait(struct le_ring *" ring ", unsigned " min_complete );
+Submit and wait for at least
+.I min_complete
+completions in one syscall.
+.TP
+.BI "int le_flush(struct le_ring *" ring );
+Update
+.I sq_tail
+so the kernel sees new SQEs.  In
+.B SQPOLL
+mode this calls
+.BR io_uring_enter
+with
+.BR IORING_ENTER_SQ_WAKEUP .
+.TP
+.BI "int le_peek_cqe(struct le_ring *" ring ", struct io_uring_cqe **" cqe_out );
+Non-blocking peek at the completion queue.  Returns 0 and sets
+.I *cqe_out
+if a CQE is ready.  Returns -1 if the queue is empty.
+.TP
+.BI "void le_cqe_seen(struct le_ring *" ring ", struct io_uring_cqe *" cqe );
+Mark a CQE as consumed (advances
+.IR cq_head ).
+.TP
+.BI "int le_wait_cqe(struct le_ring *" ring ", struct io_uring_cqe **" cqe_out );
+Block until a completion arrives.  Equivalent to
+.B le_wait_cqes(ring, cqe_out, 1).
+.TP
+.BI "int le_wait_cqes(struct le_ring *" ring ", struct io_uring_cqe **" cqes ", unsigned " count );
+Block until at least
+.I count
+completions are ready.  Fills
+.I cqes[0..count-1]
+with CQE pointers.  Returns the number filled.
+.SH ASYNC API
+.TP
+.BI "int le_submit_task(struct le_ring *" ring ", struct io_uring_sqe *" sqe ", le_cb " cb ", void *" udata );
+Submit an SQE with a callback.
+.I cb
+is invoked when the kernel returns a CQE for this SQE.
+.TP
+.BI "int le_submit_read_async(struct le_ring *" ring ", int " fd ", void *" buf ", unsigned " nbytes ", __u64 " off ", le_cb " cb ", void *" udata );
+Convenience: get SQE, prep read, submit with callback.
+.PP
+Additional helpers:
+.BR le_submit_write_async ,
+.BR le_submit_send_async ,
+.BR le_submit_recv_async ,
+.BR le_submit_close_async .
+.TP
+.BI "int le_process(struct le_ring *" ring ", unsigned " min_wait );
+Process completions: for each ready CQE, fire the registered callback.
+Returns the number of completions processed.
+.TP
+.BI "int le_cancel(struct le_ring *" ring ", void *" user_data );
+Cancel a pending or in-flight operation tagged with
+.IR user_data .
+Returns 0 on success, -ENOENT if not found, -EALREADY if already
+completed.
+.SH OPERATION PREP
+All
+.B le_prep_*
+functions are
+.BR "static inline" \*—zero
+call overhead.  They take a
+.B struct io_uring_sqe *
+obtained from
+.BR le_get_sqe .
+.PP
+.nf
+le_prep_read   (sqe, fd, buf, nbytes, offset);
+le_prep_write  (sqe, fd, buf, nbytes, offset);
+le_prep_readv  (sqe, fd, iov, nr_vecs, offset);
+le_prep_writev (sqe, fd, iov, nr_vecs, offset);
+le_prep_read_fixed (sqe, fd, buf, nbytes, offset, buf_index);
+le_prep_write_fixed(sqe, fd, buf, nbytes, offset, buf_index);
+le_prep_send   (sqe, sockfd, buf, len, flags);
+le_prep_recv   (sqe, sockfd, buf, len, flags);
+le_prep_sendmsg(sqe, sockfd, msg, flags);
+le_prep_recvmsg(sqe, sockfd, msg, flags);
+le_prep_accept (sqe, fd, addr, addrlen, flags);
+le_prep_connect(sqe, fd, addr, addrlen);
+le_prep_close  (sqe, fd);
+le_prep_fsync  (sqe, fd, fsync_flags);
+le_prep_timeout(sqe, ts, count, flags);
+le_prep_link_timeout(sqe, ts, flags);
+le_prep_cancel (sqe, user_data, flags);
+le_prep_poll_add(sqe, fd, poll_mask);
+le_prep_splice(sqe, fd_in, off_in, fd_out, off_out, nbytes, flags);
+le_prep_nop    (sqe);
+.fi
+.PP
+Helpers for flags and user data:
+.PP
+.nf
+le_sqe_set_flags(sqe, IOSQE_IO_LINK);
+le_sqe_set_data (sqe, user_data);
+void *ud = le_cqe_get_data(cqe);
+.fi
+.SH BUFFER POOL
+.TP
+.BI "int le_bufpool_init(struct le_ring *" ring ", struct le_bufpool *" pool ", unsigned " nr ", size_t " buf_sz );
+Allocate
+.I nr
+buffers of
+.I buf_sz
+bytes and register them with
+.BR io_uring .
+Returns 0 on success.
+.TP
+.BI "void le_bufpool_destroy(struct le_ring *" ring ", struct le_bufpool *" pool );
+Unregister and free all buffers.
+.TP
+.BI "int le_bufpool_get(struct le_bufpool *" pool );
+Pop a free buffer index from the pool.  Returns -1 if exhausted.
+.TP
+.BI "void le_bufpool_put(struct le_bufpool *" pool ", int " idx );
+Return a buffer index to the pool.
+.SH LINKED OPERATIONS
+.TP
+.BI "void le_link_read_then_write(struct io_uring_sqe *" rd ", int " fd_in ", void *" buf ", unsigned " nbytes ", __u64 " off_in ", struct io_uring_sqe *" wr ", int " fd_out ", __u64 " off_out );
+Chain a read into a write.  The write starts only after the read
+completes, without userspace involvement.
+.TP
+.BI "void le_link_read_then_send(struct io_uring_sqe *" rd ", int " fd_in ", void *" buf ", unsigned " nbytes ", __u64 " off_in ", struct io_uring_sqe *" wr ", int " sockfd ", int " send_flags );
+Chain a read into a socket send.
+.TP
+.BI "void le_link_recv_then_write(struct io_uring_sqe *" rd ", int " sockfd ", void *" buf ", size_t " len ", int " recv_flags ", struct io_uring_sqe *" wr ", int " fd_out ", __u64 " off_out );
+Chain a socket recv into a file write.
+.TP
+.BI "int le_submit_chain(struct le_ring *" ring ", struct io_uring_sqe **" sqes ", unsigned " n ", le_cb " cb ", void *" udata );
+Submit an N-op chain.  The last SQE gets the callback.
+.SH EVENT LOOP
+.TP
+.BI "int le_loop_init(struct le_ring *" ring );
+Set up an eventfd for completion notification.
+.TP
+.BI "int le_loop_run(struct le_ring *" ring ", int " epfd ", int " timeout_ms );
+Run the event loop for
+.I timeout_ms
+milliseconds, processing io_uring completions and epoll events on
+.IR epfd .
+.TP
+.BI "void le_loop_stop(struct le_ring *" ring );
+Request a graceful stop of the loop.
+.SH REGISTRATION
+.TP
+.BI "int le_register_buffers(struct le_ring *" ring ", const struct iovec *" iovecs ", unsigned " nr );
+Register an iovec array as fixed buffers.  Needs
+.BR RLIMIT_MEMLOCK .
+.TP
+.BI "int le_unregister_buffers(struct le_ring *" ring );
+Unregister fixed buffers.
+.TP
+.BI "int le_register_files(struct le_ring *" ring ", const int *" fds ", unsigned " nr );
+Register file descriptors for fixed-file operations.
+.TP
+.BI "int le_unregister_files(struct le_ring *" ring );
+Unregister fixed files.
+.TP
+.BI "int le_register_eventfd(struct le_ring *" ring ", int " event_fd );
+Register an eventfd for completion notification.
+.SH UTILITY
+.TP
+.BI "const char *le_strerror(int " err );
+Convert a negative errno (or positive errno value) to a
+human-readable string.
+.TP
+.BI "const char *le_version(void);
+Return the library version string.
+.SH THREADING
+A
+.B le_ring
+is
+.BR "not thread-safe" .
+Create one ring per thread, or use external synchronization around
+SQE/CQ access.
+.SH REQUIREMENTS
+Linux \(>= 5.6.  SQPOLL needs \(>= 5.11 and
+.B CAP_SYS_NICE
+or
+.BR "ulimit -l unlimited" .
+.sp
+Registered buffers need
+.BR "ulimit -l unlimited" .
+.sp
+Kernel headers 5.1+ for
+.BR <linux/io_uring.h> .
+.SH SEE ALSO
+.BR io_uring_setup (2),
+.BR io_uring_enter (2),
+.BR io_uring_register (2),
+.BR io_uring (7),
+.BR mmap (2),
+.BR epoll (7)
+.SH LICENSE
+MIT.
